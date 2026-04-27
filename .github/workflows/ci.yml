@@ -1,0 +1,50 @@
+name: CI/CD — Recommendation Étudiants
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    name: Tests & Qualité du code
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - run: pip install -r requirements.txt
+      - run: pytest tests/ -v --tb=short
+
+  docker-build:
+    name: Build & Test Image Docker
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t reco-etudiants .
+      - run: docker run -d -p 8000:8000 reco-etudiants
+      - run: sleep 15 && curl -sf http://localhost:8000/
+      - run: curl -sf http://localhost:8000/students | python3 -m json.tool
+      - run: |
+          curl -sf -X POST http://localhost:8000/recommend \
+            -H "Content-Type: application/json" \
+            -d '{"student_id":1,"n_recommendations":3}' \
+            | python3 -m json.tool
+
+  docker-push:
+    name: Push Docker Hub
+    runs-on: ubuntu-latest
+    needs: docker-build
+    if: github.ref == 'refs/heads/main'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - uses: docker/build-push-action@v5
+        with:
+          push: true
+          tags: ${{ secrets.DOCKERHUB_USERNAME }}/reco-etudiants:latest
